@@ -153,4 +153,5 @@ export const PLAN_COLOR: Record<string, string> = {
   starter: "var(--color-starter)",
   growth: "var(--color-growth)",
   scale: "var(--color-scale)",
+  enterprise: "var(--color-violet)",
 };

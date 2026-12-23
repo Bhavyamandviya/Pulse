@@ -41,6 +41,7 @@ model Customer {
   subscriptions Subscription[]
   invoices      Invoice[]
   movements     MrrMovement[]
+  creditNotes   CreditNote[]
 
   @@map("customers")
 }
@@ -108,10 +109,32 @@ model Invoice {
 
   customer     Customer      @relation(fields: [customerId], references: [id])
   subscription Subscription? @relation(fields: [subscriptionId], references: [id])
+  creditNotes  CreditNote[]
 
   @@index([customerId])
   @@index([createdAt])
   @@map("invoices")
+}
+
+/// Refunds and credits against paid invoices (Stripe credit notes).
+model CreditNote {
+  id         String   @id
+  customerId String   @map("customer_id")
+  invoiceId  String?  @map("invoice_id")
+  amount     Int
+  currency   String   @default("usd")
+  reason     String?
+  memo       String?
+  type       String?
+  status     String
+  createdAt  DateTime @map("created_at") @db.Timestamptz(3)
+
+  customer Customer @relation(fields: [customerId], references: [id])
+  invoice  Invoice? @relation(fields: [invoiceId], references: [id])
+
+  @@index([customerId])
+  @@index([createdAt])
+  @@map("credit_notes")
 }
 
 /// Every webhook delivery we accepted, verbatim. The primary key is Stripe's event id, which is what makes ingestion idempotent.

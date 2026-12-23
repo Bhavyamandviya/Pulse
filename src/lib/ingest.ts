@@ -148,6 +148,19 @@ const InvoiceObj = z.object({
   parent: z.object({ subscription_details: z.object({ subscription: idOf.nullish() }).nullish() }).nullish(),
 });
 
+const CreditNoteObj = z.object({
+  id: z.string(),
+  customer: idOf,
+  invoice: idOf.nullish(),
+  amount: z.number().int(),
+  currency: z.string().default("usd"),
+  reason: z.string().nullish(),
+  memo: z.string().nullish(),
+  type: z.string().nullish(),
+  status: z.string().default("issued"),
+  created: ts,
+});
+
 const d = (s: number | null | undefined) => (s == null ? null : new Date(s * 1000));
 const monthStart = (t: Date) => new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth(), 1));
 
@@ -173,6 +186,11 @@ async function apply(tx: Tx, event: Stripe.Event): Promise<Applied> {
     case "invoice.finalized":
       await upsertInvoice(tx, InvoiceObj.parse(obj));
       return { status: "processed" };
+    case "credit_note.created":
+    case "credit_note.updated":
+    case "credit_note.voided":
+      await upsertCreditNote(tx, CreditNoteObj.parse(obj));
+      return { status: "processed" };
     default:
       return { status: "ignored", note: `No handler for ${event.type}` };
   }
@@ -194,6 +212,12 @@ async function ensureCustomer(tx: Tx, id: string, createdAt: Date) {
   await tx.customer.upsert({ where: { id }, create: { id, createdAt }, update: {} });
 }
 
+/** metadata.version as an integer; 0 is a real version (founding prices), anything unparsable is 1. */
+function versionOf(v: string | undefined): number {
+  const n = Number(v ?? 1);
+  return Number.isInteger(n) && n >= 0 ? n : 1;
+}
+
 async function upsertPrice(tx: Tx, p: z.infer<typeof PriceObj>) {
   const data = {
     productId: p.product ?? null,
@@ -202,7 +226,7 @@ async function upsertPrice(tx: Tx, p: z.infer<typeof PriceObj>) {
     unitAmount: p.unit_amount ?? 0,
     currency: p.currency,
     lookupKey: p.lookup_key ?? null,
-    version: Number(p.metadata?.version ?? 1) || 1,
+    version: versionOf(p.metadata?.version),
     active: p.active,
   };
   await tx.price.upsert({ where: { id: p.id }, create: { id: p.id, createdAt: d(p.created)!, ...data }, update: data });
@@ -316,4 +340,24 @@ async function upsertInvoice(tx: Tx, i: z.infer<typeof InvoiceObj>) {
     paidAt: d(i.status_transitions?.paid_at),
   };
   await tx.invoice.upsert({ where: { id: i.id }, create: { id: i.id, createdAt: d(i.created)!, ...data }, update: data });
+}
+
+async function upsertCreditNote(tx: Tx, c: z.infer<typeof CreditNoteObj>) {
+  await ensureCustomer(tx, c.customer, d(c.created)!);
+  let invoiceId = c.invoice ?? null;
+  if (invoiceId) {
+    const known = await tx.invoice.findUnique({ where: { id: invoiceId }, select: { id: true } });
+    if (!known) invoiceId = null; // credit note arrived before its invoice; keep it, drop the link
+  }
+  const data = {
+    customerId: c.customer,
+    invoiceId,
+    amount: c.amount,
+    currency: c.currency,
+    reason: c.reason ?? null,
+    memo: c.memo ?? null,
+    type: c.type ?? null,
+    status: c.status,
+  };
+  await tx.creditNote.upsert({ where: { id: c.id }, create: { id: c.id, createdAt: d(c.created)!, ...data }, update: data });
 }

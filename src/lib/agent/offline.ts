@@ -32,6 +32,7 @@ const LABEL: Record<string, string> = {
   starter: "Starter",
   growth: "Growth",
   scale: "Scale",
+  enterprise: "Enterprise",
   organic: "Organic",
   paid_search: "Paid search",
   referral: "Referral",
@@ -388,6 +389,224 @@ ORDER BY retained_12m_pct DESC`,
         ``,
         ...rows.map((x) => `- **${label(x.channel)}:** ${pct(num(x.retained_12m_pct))} of ${num(x.customers)} customers retained, ${pct(num(x.revenue_retained_12m_pct))} of revenue.`),
       ].join("\n");
+    },
+  },
+  {
+    id: "refunds",
+    question: "How much have we refunded, and why did refunds spike in July 2026?",
+    keywords: ["refund", "refunds", "refunded", "credit", "credits", "july", "outage"],
+    steps: () => [
+      { tool: "describe_table", name: "credit_notes", think: "Refunds are Stripe credit notes; let me check what the table records." },
+      {
+        tool: "run_sql",
+        think: "Refunds and credits by month, to see how unusual July is.",
+        title: "Refunds and credits by month",
+        chart: "line",
+        sql: `SELECT to_char(date_trunc('month', created_at), 'YYYY-MM') AS month,
+       count(*) AS credit_notes,
+       round(sum(amount) / 100.0) AS refunded
+FROM credit_notes
+GROUP BY 1
+ORDER BY 1`,
+      },
+      {
+        tool: "run_sql",
+        think: "July stands out. What were those credit notes for?",
+        title: "Credit notes in July 2026, by memo",
+        chart: "bar",
+        sql: `SELECT COALESCE(memo, reason, 'other') AS memo,
+       count(*) AS credit_notes,
+       round(sum(amount) / 100.0) AS refunded
+FROM credit_notes
+WHERE created_at >= date '2026-07-01' AND created_at < date '2026-08-01'
+GROUP BY 1
+ORDER BY refunded DESC`,
+      },
+      {
+        tool: "run_sql",
+        think: "Which customers got the outage credits?",
+        title: "Outage credits by customer plan",
+        chart: "bar",
+        sql: `SELECT s.plan,
+       count(*) AS credit_notes,
+       round(sum(cn.amount) / 100.0) AS credited,
+       round(avg(cn.amount) / 100.0) AS avg_credit
+FROM credit_notes cn
+JOIN invoices i ON i.id = cn.invoice_id
+JOIN subscriptions s ON s.id = i.subscription_id
+WHERE cn.memo LIKE 'Service credit%'
+GROUP BY s.plan
+ORDER BY credited DESC`,
+      },
+      {
+        tool: "run_sql",
+        think: "And outside the outage, why do we refund?",
+        title: "All refunds by reason",
+        chart: "bar",
+        sql: `SELECT COALESCE(reason, 'goodwill credit') AS reason,
+       count(*) AS credit_notes,
+       round(sum(amount) / 100.0) AS refunded
+FROM credit_notes
+GROUP BY 1
+ORDER BY refunded DESC`,
+      },
+    ],
+    answer: (r) => {
+      const months = rowsOf(r[0]);
+      const total = months.reduce((s, x) => s + num(x.refunded), 0);
+      const jul = months.find((x) => x.month === "2026-07");
+      const others = months.filter((x) => x.month !== "2026-07");
+      const avg = others.reduce((s, x) => s + num(x.refunded), 0) / Math.max(1, others.length);
+      const julMemos = rowsOf(r[1]);
+      const outage = julMemos.find((x) => String(x.memo).startsWith("Service credit"));
+      const byPlan = rowsOf(r[2]);
+      const reasons = rowsOf(r[3]).filter((x) => x.reason !== "goodwill credit");
+      return [
+        `**We have refunded ${usd(total)} in total, and July 2026 alone was ${usd(num(jul?.refunded))}** (${num(jul?.credit_notes)} credit notes), against about ${usd(avg)} in a typical month.`,
+        ``,
+        outage
+          ? `- **The spike was service credits for the 14 July 2026 outage:** ${num(outage.credit_notes)} credit notes worth ${usd(num(outage.refunded))}, memo "${String(outage.memo)}".`
+          : `- July's credit notes are listed by memo above.`,
+        byPlan.length
+          ? `- **By the customer's plan today:** ${byPlan.map((x) => `${label(x.plan)} ${num(x.credit_notes)} (${usd(num(x.credited))}, about ${usd(num(x.avg_credit))} each)`).join(", ")}. Enterprise credits are the largest because they follow the contract value.`
+          : null,
+        reasons.length
+          ? `- Outside the outage, refunds are small and steady: ${reasons.map((x) => `${String(x.reason).replace(/_/g, " ")} ${num(x.credit_notes)} (${usd(num(x.refunded))})`).join(", ")}.`
+          : null,
+        `- Refunds return cash but do not change MRR, so the outage shows up here and not in the MRR bridge.`,
+      ]
+        .filter((l) => l !== null)
+        .join("\n");
+    },
+  },
+  {
+    id: "failed-payments",
+    question: "How many failed payments did we recover?",
+    keywords: ["failed", "payment", "payments", "recover", "recovered", "dunning", "involuntary"],
+    steps: () => [
+      {
+        tool: "run_sql",
+        think: "Each failed card attempt is an invoice.payment_failed event. How many per month?",
+        title: "Failed payment attempts by month",
+        chart: "line",
+        sql: `SELECT to_char(date_trunc('month', created_at), 'YYYY-MM') AS month,
+       count(*) AS failed_attempts
+FROM stripe_events
+WHERE type = 'invoice.payment_failed'
+GROUP BY 1
+ORDER BY 1`,
+      },
+      {
+        tool: "run_sql",
+        think: "Now per invoice: a card invoice paid well after it was created was recovered on a retry; one still open was not. Enterprise invoices are on net-30 terms, so leave them out.",
+        title: "Failed card invoices by outcome",
+        chart: "bar",
+        sql: `SELECT CASE WHEN i.status = 'paid' THEN 'recovered on retry'
+            WHEN s.status = 'past_due' THEN 'still retrying'
+            ELSE 'not recovered (canceled)' END AS outcome,
+       count(*) AS invoices,
+       round(sum(i.amount_due) / 100.0) AS amount,
+       round(avg(extract(epoch FROM i.paid_at - i.created_at) / 86400)::numeric, 1) AS avg_days_to_recover
+FROM invoices i
+JOIN subscriptions s ON s.id = i.subscription_id
+WHERE s.plan <> 'enterprise'
+  AND (i.status = 'open' OR i.paid_at > i.created_at + interval '1 hour')
+GROUP BY 1
+ORDER BY invoices DESC`,
+      },
+      {
+        tool: "run_sql",
+        think: "What did the unrecovered ones cost us?",
+        title: "Involuntary churn",
+        chart: "none",
+        sql: `SELECT count(*) AS subscriptions_lost,
+       round(-sum(m.delta_cents) / 100.0) AS mrr_lost
+FROM mrr_movements m
+JOIN subscriptions s ON s.id = m.subscription_id
+WHERE m.kind = 'churn' AND s.cancel_reason = 'payment_failed'`,
+      },
+    ],
+    answer: (r) => {
+      const attempts = rowsOf(r[0]).reduce((s, x) => s + num(x.failed_attempts), 0);
+      const out = rowsOf(r[1]);
+      const rec = out.find((x) => x.outcome === "recovered on retry");
+      const lost = out.find((x) => String(x.outcome).startsWith("not recovered"));
+      const retrying = out.find((x) => x.outcome === "still retrying");
+      const failedInvoices = out.reduce((s, x) => s + num(x.invoices), 0);
+      const churn = rowsOf(r[2])[0];
+      const settled = num(rec?.invoices) + num(lost?.invoices);
+      return [
+        `**We recovered ${num(rec?.invoices)} of ${settled} failed renewal payments (${pct(settled ? (100 * num(rec?.invoices)) / settled : 0)})**, worth ${usd(num(rec?.amount))}, on average ${num(rec?.avg_days_to_recover)} days after the first failure.`,
+        ``,
+        `- ${failedInvoices} card invoices failed at least once, across ${attempts} failed attempts in total.`,
+        `- **${num(lost?.invoices)} were never paid** and the subscription was canceled for payment_failed${retrying ? `; ${num(retrying.invoices)} are still being retried` : ""}.`,
+        `- Involuntary churn has cost ${usd(num(churn?.mrr_lost))} of MRR across ${num(churn?.subscriptions_lost)} subscriptions: the cheapest churn to win back, with card updaters and retry timing.`,
+      ].join("\n");
+    },
+  },
+  {
+    id: "enterprise",
+    question: "How is the Enterprise plan doing since it launched?",
+    keywords: ["enterprise", "launch", "launched", "sales"],
+    steps: () => [
+      {
+        tool: "run_sql",
+        think: "Enterprise launched in September 2025. Its MRR and customer count each month since:",
+        title: "Enterprise MRR by month",
+        chart: "line",
+        sql: `SELECT to_char(month, 'YYYY-MM') AS month,
+       round(sum(mrr_cents) / 100.0) AS enterprise_mrr,
+       count(*) FILTER (WHERE mrr_cents > 0) AS customers
+FROM customer_mrr_monthly
+WHERE plan = 'enterprise'
+GROUP BY month
+ORDER BY month`,
+      },
+      {
+        tool: "run_sql",
+        think: "Did those customers come from sales, or from Scale customers upgrading?",
+        title: "Where Enterprise customers came from",
+        chart: "bar",
+        sql: `SELECT COALESCE('upgraded from ' || plan_before, 'new customer (sales-led)') AS source,
+       count(*) AS customers,
+       round(sum(delta_cents) / 100.0) AS mrr_added
+FROM mrr_movements
+WHERE plan_after = 'enterprise' AND plan_before IS DISTINCT FROM 'enterprise'
+GROUP BY 1
+ORDER BY customers DESC`,
+      },
+      {
+        tool: "run_sql",
+        think: "How does an Enterprise account compare with the self-serve plans today?",
+        title: "Revenue per customer by plan, today",
+        chart: "bar",
+        sql: `SELECT plan,
+       count(DISTINCT customer_id) AS customers,
+       round(sum(mrr_cents) / 100.0) AS mrr,
+       round(sum(mrr_cents) / 100.0 / count(DISTINCT customer_id)) AS mrr_per_customer
+FROM subscriptions
+WHERE status IN ('active', 'past_due')
+GROUP BY plan
+ORDER BY mrr_per_customer DESC`,
+      },
+    ],
+    answer: (r) => {
+      const months = rowsOf(r[0]);
+      const last = months[months.length - 1];
+      const src = rowsOf(r[1]);
+      const plans = rowsOf(r[2]);
+      const ent = plans.find((x) => x.plan === "enterprise");
+      const totalMrr = plans.reduce((s, x) => s + num(x.mrr), 0);
+      const selfServe = plans.filter((x) => x.plan !== "enterprise");
+      const ssArpa = selfServe.reduce((s, x) => s + num(x.mrr), 0) / Math.max(1, selfServe.reduce((s, x) => s + num(x.customers), 0));
+      return [
+        `**Enterprise reached ${usd(num(ent?.mrr ?? last?.enterprise_mrr))} of MRR from ${num(ent?.customers ?? last?.customers)} customers**, ${totalMrr ? pct((100 * num(ent?.mrr)) / totalMrr) : "–"} of all MRR, ${months.length} months after its first customer.`,
+        ``,
+        ...src.map((x) => `- **${String(x.source)}:** ${num(x.customers)} customers, ${usd(num(x.mrr_added))} of MRR when they joined.`),
+        ent ? `- An Enterprise account pays ${usd(num(ent.mrr_per_customer))} a month on average, against ${usd(ssArpa)} across the self-serve plans.` : null,
+      ]
+        .filter((l) => l !== null)
+        .join("\n");
     },
   },
 ];

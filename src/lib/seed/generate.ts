@@ -17,8 +17,8 @@ export const SEED_WINDOW = {
   shockEnds: Date.UTC(2026, 3, 1),
 };
 
-const API_VERSION = "2026-12-16.endive";
-const DAY = 86_400_000;
+export const API_VERSION = "2026-12-16.endive";
+export const DAY = 86_400_000;
 
 export type SeedEvent = {
   id: string;
@@ -36,7 +36,7 @@ export type Generated = { events: SeedEvent[]; partitionOf: Map<string, string>;
 
 // ---------- deterministic randomness ----------
 
-function mulberry32(seed: number) {
+export function mulberry32(seed: number) {
   let a = seed >>> 0;
   return () => {
     a = (a + 0x6d2b79f5) >>> 0;
@@ -46,9 +46,9 @@ function mulberry32(seed: number) {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
-type Rng = () => number;
+export type Rng = () => number;
 
-function pick<T extends string>(rng: Rng, weights: Record<T, number>): T {
+export function pick<T extends string>(rng: Rng, weights: Record<T, number>): T {
   const entries = Object.entries(weights) as [T, number][];
   let r = rng() * entries.reduce((s, [, w]) => s + w, 0);
   for (const [k, w] of entries) if ((r -= w) <= 0) return k;
@@ -56,7 +56,7 @@ function pick<T extends string>(rng: Rng, weights: Record<T, number>): T {
 }
 
 const B62 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
-function makeIds(rng: Rng) {
+export function makeIds(rng: Rng) {
   return (prefix: string, len = 14) => {
     let s = prefix + "_1";
     for (let i = 0; i < len; i++) s += B62[Math.floor(rng() * 62)];
@@ -64,7 +64,7 @@ function makeIds(rng: Rng) {
   };
 }
 
-function addMonths(t: number, n: number): number {
+export function addMonths(t: number, n: number): number {
   const d = new Date(t);
   const day = d.getUTCDate();
   const target = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + n, 1, d.getUTCHours(), d.getUTCMinutes(), d.getUTCSeconds()));
@@ -72,7 +72,7 @@ function addMonths(t: number, n: number): number {
   target.setUTCDate(Math.min(day, last));
   return target.getTime();
 }
-const sec = (t: number) => Math.floor(t / 1000);
+export const sec = (t: number) => Math.floor(t / 1000);
 
 // ---------- catalog ----------
 
@@ -88,16 +88,16 @@ const PRICE_DEFS: PriceDef[] = [
   { key: "growth_month_v2", plan: "growth", interval: "month", amount: 5900, version: 2, created: SEED_WINDOW.priceAnnounced },
 ];
 
-const NAMES = {
+export const NAMES = {
   a: ["Blue", "Copper", "Silver", "Quiet", "Bright", "North", "Golden", "Hidden", "Little", "Red", "Iron", "Crimson", "Amber", "Swift", "Green", "Misty", "Stone", "Lucky", "Wild", "Clear", "Rapid", "Polar", "Velvet", "Sunny", "Hollow", "Silent", "Brave", "Cedar", "Jade", "Lunar"],
   b: ["Heron", "Harbor", "Lantern", "Orchard", "Falcon", "Summit", "Meadow", "Quarry", "Willow", "Anchor", "Beacon", "Canyon", "Compass", "Ember", "Fjord", "Glacier", "Juniper", "Kestrel", "Lighthouse", "Maple", "Otter", "Pine", "Raven", "Saffron", "Tide", "Thistle", "Valley", "Wren", "Bison", "Comet"],
   c: ["Labs", "Works", "Studio", "Analytics", "Logistics", "Health", "Foods", "Robotics", "Media", "Partners", "Systems", "Supply", "Learning", "Finance", "Bio", "Design", "Legal", "Energy", "Travel", "Games"],
 };
 
-const COUNTRIES = { US: 45, GB: 12, DE: 8, CA: 7, FR: 5, AU: 5, IN: 5, NL: 4, SE: 3, ES: 3, BR: 3 };
-const CHANNELS = { organic: 35, paid_search: 25, referral: 15, partner: 10, outbound: 15 };
-const FEEDBACK = { unused: 28, missing_features: 20, too_expensive: 16, switched_service: 15, too_complex: 6, customer_service: 3, low_quality: 4, other: 8 };
-const SHOCK_FEEDBACK = { too_expensive: 74, switched_service: 10, unused: 8, missing_features: 5, other: 3 };
+export const COUNTRIES = { US: 45, GB: 12, DE: 8, CA: 7, FR: 5, AU: 5, IN: 5, NL: 4, SE: 3, ES: 3, BR: 3 };
+export const CHANNELS = { organic: 35, paid_search: 25, referral: 15, partner: 10, outbound: 15 };
+export const FEEDBACK = { unused: 28, missing_features: 20, too_expensive: 16, switched_service: 15, too_complex: 6, customer_service: 3, low_quality: 4, other: 8 };
+export const SHOCK_FEEDBACK = { too_expensive: 74, switched_service: 10, unused: 8, missing_features: 5, other: 3 };
 
 // ---------- generator ----------
 

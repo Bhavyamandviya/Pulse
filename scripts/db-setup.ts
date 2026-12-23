@@ -74,7 +74,7 @@ async function main() {
   await fmt("GRANT CONNECT ON DATABASE %I TO %I", dbName, roUser);
   await fmt("REVOKE ALL ON ALL TABLES IN SCHEMA public FROM %I", roUser);
   await fmt("GRANT USAGE ON SCHEMA public TO %I", roUser);
-  await fmt("GRANT SELECT ON prices, subscriptions, invoices, mrr_movements, monthly_mrr, customer_mrr_monthly TO %I", roUser);
+  await fmt("GRANT SELECT ON prices, subscriptions, invoices, credit_notes, mrr_movements, monthly_mrr, customer_mrr_monthly TO %I", roUser);
   // Column-level grants: the agent never sees customer emails or raw webhook payloads.
   await fmt("GRANT SELECT (id, name, company, country, acquisition_channel, created_at, updated_at) ON customers TO %I", roUser);
   await fmt(

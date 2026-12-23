@@ -48,9 +48,16 @@ export async function Dashboard() {
       return r && r.startCustomers ? r.churned / r.startCustomers : null;
     }),
   }));
-  const markers = changes
-    .map((c) => ({ index: x.indexOf(c.month), label: `${PLAN_LABEL[c.plan] ?? c.plan} ${c.interval}ly $${c.from}→$${c.to}` }))
-    .filter((mk) => mk.index >= 0);
+  // One marker per month: price changes that land in the same month share a label.
+  const byMonth = new Map<number, string[]>();
+  for (const c of changes) {
+    const index = x.indexOf(c.month);
+    if (index >= 0) byMonth.set(index, [...(byMonth.get(index) ?? []), `${PLAN_LABEL[c.plan] ?? c.plan} ${c.interval}ly $${c.from}→$${c.to}`]);
+  }
+  const markers = [...byMonth].map(([index, labels]) => ({
+    index,
+    label: labels.length === 1 ? labels[0] : labels.map((l) => l.replace(/ (month|year)ly /, " ")).join(", "),
+  }));
 
   return (
     <div className="space-y-4">

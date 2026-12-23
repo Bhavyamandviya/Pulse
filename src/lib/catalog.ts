@@ -1,10 +1,11 @@
 // Plan catalog shared by ingestion (to turn a Stripe price into a plan + MRR) and the seed generator.
 
+// Self-serve plans (the dashboard charts these). The demo data also has enterprise: sales-led, annual, invoiced.
 export const PLANS = ["starter", "growth", "scale"] as const;
 export type Plan = (typeof PLANS)[number];
 export type Interval = "month" | "year";
 
-export const PLAN_LABEL: Record<string, string> = { starter: "Starter", growth: "Growth", scale: "Scale" };
+export const PLAN_LABEL: Record<string, string> = { starter: "Starter", growth: "Growth", scale: "Scale", enterprise: "Enterprise" };
 
 export const COMPANY = {
   name: "Quillstack",

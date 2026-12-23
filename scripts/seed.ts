@@ -1,10 +1,14 @@
-// Seed Pulse with ~24 months of synthetic Stripe events for a fictional SaaS.
+// Seed Pulse with synthetic Stripe events for a fictional SaaS: the base set (2025-2026,
+// src/lib/seed/generate.ts) plus the expansion set (founding beta from mid-2024, Enterprise,
+// dunning, refunds; src/lib/seed/expand.ts). Both are deterministic, so the same ids every time.
 //
 // Every event is signed with STRIPE_WEBHOOK_SECRET and goes through the same verification and
 // ingestion code as a real Stripe delivery: in-process by default (fast), or over HTTP to a
 // running server with --http.
 //
-//   npm run db:seed                       # ingest in-process
+//   npm run db:seed                       # ingest both sets in-process
+//   npm run db:seed -- --dataset base     # only one set: base, expansion or all (default)
+//   npm run db:seed -- --missing-only     # skip events already stored (cheap re-runs, used by the Vercel build)
 //   npm run db:seed -- --reset            # wipe billing tables first
 //   npm run db:seed -- --http http://localhost:3000
 //   npm run db:seed -- --dry-run          # generate only, print stats
@@ -15,7 +19,8 @@ import { config as loadEnv } from "dotenv";
 loadEnv({ path: [".env.local", ".env"], quiet: true });
 
 import Stripe from "stripe";
-import { generate, type SeedEvent } from "../src/lib/seed/generate";
+import { generate, type Generated, type SeedEvent } from "../src/lib/seed/generate";
+import { generateExpansion } from "../src/lib/seed/expand";
 import { stripeWebhookSecret } from "../src/lib/secrets";
 
 const args = process.argv.slice(2);
@@ -27,7 +32,14 @@ const opt = (name: string) => {
 
 async function main() {
   const t0 = Date.now();
-  const { events, partitionOf, customers } = generate();
+  const dataset = opt("dataset") ?? "all";
+  if (!["all", "base", "expansion"].includes(dataset)) throw new Error(`--dataset must be all, base or expansion (got ${dataset})`);
+  const sets: Generated[] = [];
+  if (dataset !== "expansion") sets.push(generate());
+  if (dataset !== "base") sets.push(generateExpansion());
+  let events = sets.flatMap((g) => g.events);
+  const partitionOf = new Map(sets.flatMap((g) => [...g.partitionOf]));
+  const customers = sets.reduce((n, g) => n + g.customers, 0);
   const byType = new Map<string, number>();
   for (const e of events) byType.set(e.type, (byType.get(e.type) ?? 0) + 1);
   console.log(`Generated ${events.length.toLocaleString("en-US")} events for ${customers.toLocaleString("en-US")} fictional customers in ${Date.now() - t0} ms`);
@@ -45,9 +57,21 @@ async function main() {
 
   if (flag("reset")) {
     await db().$executeRawUnsafe(
-      "TRUNCATE mrr_movements, invoices, subscriptions, prices, customers, stripe_events RESTART IDENTITY CASCADE",
+      "TRUNCATE credit_notes, mrr_movements, invoices, subscriptions, prices, customers, stripe_events RESTART IDENTITY CASCADE",
     );
     console.log("Reset billing tables.");
+  }
+
+  if (flag("missing-only")) {
+    const stored = new Set<string>();
+    const all = events.map((e) => e.id);
+    for (let i = 0; i < all.length; i += 5000) {
+      const rows = await db().$queryRaw<{ id: string }[]>`SELECT id FROM stripe_events WHERE id = ANY(${all.slice(i, i + 5000)})`;
+      for (const r of rows) stored.add(r.id);
+    }
+    events = events.filter((e) => !stored.has(e.id));
+    console.log(`${stored.size.toLocaleString("en-US")} events already stored; ${events.length.toLocaleString("en-US")} to ingest.`);
+    if (!events.length) return db().$disconnect();
   }
 
   const counts = { processed: 0, ignored: 0, duplicate: 0, failed: 0 };
@@ -83,7 +107,8 @@ async function main() {
     if (!partitions.has(p)) partitions.set(p, []);
     partitions.get(p)!.push(e);
   }
-  for (const e of partitions.get("_prices") ?? []) await deliver(e);
+  // Price events of both sets, in time order, before any customer stream.
+  for (const e of (partitions.get("_prices") ?? []).sort((a, b) => a.created - b.created)) await deliver(e);
   partitions.delete("_prices");
 
   const queue = [...partitions.values()];
