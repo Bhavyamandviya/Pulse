@@ -62,7 +62,11 @@ async function main() {
   else await fmt("ALTER ROLE %I LOGIN PASSWORD %L", roUser, roPassword);
 
   // Read-only by default, short statements, no idle transactions, few connections.
-  await fmt("ALTER ROLE %I NOSUPERUSER NOCREATEDB NOCREATEROLE CONNECTION LIMIT 8", roUser);
+  // No NOSUPERUSER here: hosted Postgres (Neon, Supabase) doesn't let the owner touch the superuser
+  // attribute at all, and a new role is never a superuser. Check it instead of setting it.
+  await fmt("ALTER ROLE %I NOCREATEDB NOCREATEROLE CONNECTION LIMIT 8", roUser);
+  const su = await c.query("SELECT rolsuper FROM pg_roles WHERE rolname = $1", [roUser]);
+  if (su.rows[0]?.rolsuper) throw new Error(`${roUser} is a superuser: run ALTER ROLE ${roUser} NOSUPERUSER as a superuser.`);
   await fmt("ALTER ROLE %I SET default_transaction_read_only = on", roUser);
   await fmt("ALTER ROLE %I SET statement_timeout = %L", roUser, "5s");
   await fmt("ALTER ROLE %I SET idle_in_transaction_session_timeout = %L", roUser, "10s");
