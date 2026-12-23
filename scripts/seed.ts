@@ -74,7 +74,7 @@ async function main() {
     if (!events.length) return db().$disconnect();
   }
 
-  const counts = { processed: 0, ignored: 0, duplicate: 0, failed: 0 };
+  const counts = { processed: 0, ignored: 0, duplicate: 0, failed: 0, skipped: 0 };
   const deliver = async (e: SeedEvent) => {
     const payload = JSON.stringify(e);
     const header = Stripe.webhooks.generateTestHeaderString({ payload, secret });
@@ -94,9 +94,12 @@ async function main() {
     if (status !== 200) {
       counts.failed++;
       if (counts.failed <= 5) console.error(`  ${e.id} ${e.type}: HTTP ${status}`, body);
-    } else if (body.duplicate) counts.duplicate++;
+      return false;
+    }
+    if (body.duplicate) counts.duplicate++;
     else if (body.status === "ignored") counts.ignored++;
     else counts.processed++;
+    return true;
   };
 
   // Per-customer order matters (MRR is derived from state transitions); different customers are
@@ -108,7 +111,9 @@ async function main() {
     partitions.get(p)!.push(e);
   }
   // Price events of both sets, in time order, before any customer stream.
-  for (const e of (partitions.get("_prices") ?? []).sort((a, b) => a.created - b.created)) await deliver(e);
+  for (const e of (partitions.get("_prices") ?? []).sort((a, b) => a.created - b.created)) {
+    if (!(await deliver(e))) throw new Error(`Price event ${e.id} failed; not ingesting customers without their prices.`);
+  }
   partitions.delete("_prices");
 
   const queue = [...partitions.values()];
@@ -123,14 +128,21 @@ async function main() {
   await Promise.all(
     Array.from({ length: concurrency }, async () => {
       for (let stream = queue.shift(); stream; stream = queue.shift()) {
-        for (const e of stream) await deliver(e);
+        // A failed event ends its customer's stream: delivering later events past a gap would apply
+        // them out of order. Re-running with --missing-only resumes the stream where it stopped.
+        for (let i = 0; i < stream.length; i++) {
+          if (!(await deliver(stream[i]))) {
+            counts.skipped += stream.length - i - 1;
+            break;
+          }
+        }
         done++;
       }
     }),
   );
   clearInterval(tick);
   console.log(
-    `\nIngested in ${((Date.now() - t1) / 1000).toFixed(1)} s: ${counts.processed} processed, ${counts.ignored} ignored, ${counts.duplicate} duplicate, ${counts.failed} failed (${done} customer streams).`,
+    `\nIngested in ${((Date.now() - t1) / 1000).toFixed(1)} s: ${counts.processed} processed, ${counts.ignored} ignored, ${counts.duplicate} duplicate, ${counts.failed} failed${counts.skipped ? ` (${counts.skipped} later events of those customers held back; re-run with --missing-only)` : ""} (${done} customer streams).`,
   );
 
   const rows = await db().$queryRaw<{ month: Date; end_mrr: number; churned: number; customers: number }[]>`
