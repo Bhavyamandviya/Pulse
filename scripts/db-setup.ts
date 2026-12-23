@@ -10,33 +10,37 @@ loadEnv({ path: [".env.local", ".env"], quiet: true });
 
 import { spawnSync } from "node:child_process";
 import { Client } from "pg";
+import { databaseUrl, readonlyDatabaseUrl } from "../src/lib/secrets";
 
-function need(name: string): URL {
-  const v = process.env[name];
+function need(name: string, v: string | undefined): URL {
   if (!v) throw new Error(`${name} is not set. Copy .env.example to .env.local and fill it in.`);
   return new URL(v);
 }
 
 async function main() {
-  const app = need("DATABASE_URL");
-  const ro = need("READONLY_DATABASE_URL");
+  const app = need("DATABASE_URL", databaseUrl());
+  const ro = need("READONLY_DATABASE_URL", readonlyDatabaseUrl());
   const dbName = decodeURIComponent(app.pathname.slice(1));
   const roUser = decodeURIComponent(ro.username);
   const roPassword = decodeURIComponent(ro.password);
   if (!dbName || !roUser || !roPassword) throw new Error("DATABASE_URL needs a database name; READONLY_DATABASE_URL needs a user and password.");
 
-  // 1. Database
-  const adminUrl = new URL(app);
-  adminUrl.pathname = "/postgres";
-  const admin = new Client({ connectionString: adminUrl.toString() });
-  await admin.connect();
-  const exists = await admin.query("SELECT 1 FROM pg_database WHERE datname = $1", [dbName]);
-  if (exists.rowCount === 0) {
-    const { rows } = await admin.query("SELECT format('CREATE DATABASE %I', $1::text) AS sql", [dbName]);
-    await admin.query(rows[0].sql);
-    console.log(`Created database ${dbName}.`);
-  } else console.log(`Database ${dbName} exists.`);
-  await admin.end();
+  // 1. Database (hosted Postgres such as Neon creates it for you; skip if the admin db isn't reachable)
+  try {
+    const adminUrl = new URL(app);
+    adminUrl.pathname = "/postgres";
+    const admin = new Client({ connectionString: adminUrl.toString() });
+    await admin.connect();
+    const exists = await admin.query("SELECT 1 FROM pg_database WHERE datname = $1", [dbName]);
+    if (exists.rowCount === 0) {
+      const { rows } = await admin.query("SELECT format('CREATE DATABASE %I', $1::text) AS sql", [dbName]);
+      await admin.query(rows[0].sql);
+      console.log(`Created database ${dbName}.`);
+    } else console.log(`Database ${dbName} exists.`);
+    await admin.end();
+  } catch (err) {
+    console.log(`Skipped creating the database (${(err as Error).message}); assuming ${dbName} exists.`);
+  }
 
   // 2. Migrations
   const migrate = spawnSync("npx prisma migrate deploy", { stdio: "inherit", shell: true });

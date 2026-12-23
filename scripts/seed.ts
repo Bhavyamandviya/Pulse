@@ -16,6 +16,7 @@ loadEnv({ path: [".env.local", ".env"], quiet: true });
 
 import Stripe from "stripe";
 import { generate, type SeedEvent } from "../src/lib/seed/generate";
+import { stripeWebhookSecret } from "../src/lib/secrets";
 
 const args = process.argv.slice(2);
 const flag = (name: string) => args.includes(`--${name}`);
@@ -33,7 +34,7 @@ async function main() {
   for (const [type, n] of [...byType].sort((a, b) => b[1] - a[1])) console.log(`  ${type.padEnd(34)} ${n.toLocaleString("en-US")}`);
   if (flag("dry-run")) return dryRunStats(events);
 
-  const secret = process.env.STRIPE_WEBHOOK_SECRET;
+  const secret = stripeWebhookSecret();
   if (!secret) throw new Error("STRIPE_WEBHOOK_SECRET is not set (see .env.example)");
   const httpBase = opt("http");
   const concurrency = Number(opt("concurrency") ?? (httpBase ? 6 : 8));

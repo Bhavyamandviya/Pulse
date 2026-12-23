@@ -2,6 +2,7 @@ import Stripe from "stripe";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { handleStripeWebhook } from "@/lib/ingest";
+import { stripeWebhookSecret } from "@/lib/secrets";
 
 // Demo endpoint for the Webhooks page. It re-delivers an event Pulse already stored, through the
 // real verification + ingestion path, either correctly signed (should come back "duplicate") or with
@@ -12,7 +13,7 @@ const Body = z.object({ id: z.string().startsWith("evt_"), mode: z.enum(["replay
 export async function POST(req: Request) {
   const parsed = Body.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return Response.json({ error: "Expected { id, mode }" }, { status: 400 });
-  const secret = process.env.STRIPE_WEBHOOK_SECRET;
+  const secret = stripeWebhookSecret();
   if (!secret) return Response.json({ error: "STRIPE_WEBHOOK_SECRET is not configured" }, { status: 500 });
 
   const stored = await db().stripeEvent.findUnique({ where: { id: parsed.data.id }, select: { payload: true } });

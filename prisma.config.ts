@@ -8,5 +8,5 @@ export default defineConfig({
   schema: "prisma/schema.prisma",
   migrations: { path: "prisma/migrations" },
   // `prisma generate` needs no database, so a placeholder keeps it working before .env.local exists.
-  datasource: { url: process.env.DATABASE_URL ?? "postgresql://localhost:5432/pulse" },
+  datasource: { url: process.env.DATABASE_URL_UNPOOLED || process.env.DATABASE_URL || "postgresql://localhost:5432/pulse" },
 });

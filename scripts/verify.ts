@@ -9,6 +9,7 @@ loadEnv({ path: [".env.local", ".env"], quiet: true });
 import Stripe from "stripe";
 import { db, readonlyPool } from "../src/lib/db";
 import { runSql } from "../src/lib/agent/sql";
+import { stripeWebhookSecret } from "../src/lib/secrets";
 
 let failed = 0;
 const check = (name: string, ok: boolean, detail = "") => {
@@ -47,7 +48,7 @@ async function sqlGuards() {
 
 async function webhook(base: string) {
   console.log(`\nWebhook endpoint at ${base}`);
-  const secret = process.env.STRIPE_WEBHOOK_SECRET!;
+  const secret = stripeWebhookSecret()!;
   const url = new URL("/api/webhooks/stripe", base);
   const now = Math.floor(Date.now() / 1000);
   const event = {

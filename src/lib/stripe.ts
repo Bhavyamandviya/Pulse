@@ -2,6 +2,7 @@
 // Webhook verification does not need any of this: it only uses STRIPE_WEBHOOK_SECRET.
 
 import Stripe from "stripe";
+import { stripeWebhookSecret } from "@/lib/secrets";
 
 export type StripeMode = "test" | "live" | "unknown";
 
@@ -13,7 +14,7 @@ export function stripeKeyStatus() {
   return {
     secret: modeOf(process.env.STRIPE_SECRET_KEY),
     publishable: modeOf(process.env.STRIPE_PUBLISH_KEY),
-    webhookSecret: Boolean(process.env.STRIPE_WEBHOOK_SECRET),
+    webhookSecret: Boolean(stripeWebhookSecret()),
   };
 }
 

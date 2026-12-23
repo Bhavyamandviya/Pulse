@@ -1,6 +1,7 @@
 import { PrismaPg } from "@prisma/adapter-pg";
 import { Pool } from "pg";
 import { PrismaClient } from "@/generated/prisma/client";
+import { databaseUrl, readonlyDatabaseUrl } from "@/lib/secrets";
 
 // One Prisma client (read-write, used by ingestion and the dashboard) and one plain pg pool that
 // connects as the read-only role, used only by the SQL agent. Both are created lazily so that
@@ -8,8 +9,7 @@ import { PrismaClient } from "@/generated/prisma/client";
 
 const g = globalThis as unknown as { __prisma?: PrismaClient; __roPool?: Pool };
 
-function requireEnv(name: string): string {
-  const v = process.env[name];
+function requireEnv(name: string, v: string | undefined): string {
   if (!v) throw new Error(`${name} is not set. Copy .env.example to .env.local and run npm run db:setup.`);
   return v;
 }
@@ -21,7 +21,7 @@ const UTC = "-c timezone=UTC";
 
 export function db(): PrismaClient {
   return (g.__prisma ??= new PrismaClient({
-    adapter: new PrismaPg({ connectionString: requireEnv("DATABASE_URL"), options: UTC }),
+    adapter: new PrismaPg({ connectionString: requireEnv("DATABASE_URL", databaseUrl()), options: UTC }),
   }));
 }
 
@@ -29,7 +29,7 @@ export const AGENT_LIMITS = { statementTimeoutMs: 5000, maxRows: 500 };
 
 export function readonlyPool(): Pool {
   return (g.__roPool ??= new Pool({
-    connectionString: requireEnv("READONLY_DATABASE_URL"),
+    connectionString: requireEnv("READONLY_DATABASE_URL", readonlyDatabaseUrl()),
     max: 4,
     application_name: "pulse-agent",
     // Belt and braces: the role itself is read-only with a timeout (see scripts/db-setup.ts);

@@ -1,4 +1,5 @@
 import Stripe from "stripe";
+import { stripeWebhookSecret } from "@/lib/secrets";
 import { z } from "zod";
 import { Prisma } from "@/generated/prisma/client";
 import type { MovementKind } from "@/generated/prisma/enums";
@@ -25,7 +26,7 @@ export type WebhookResponse = { status: number; body: Record<string, unknown> };
 
 /** Verify and ingest one raw webhook delivery. Never throws: maps failures to HTTP statuses. */
 export async function handleStripeWebhook(rawBody: string, signature: string | null): Promise<WebhookResponse> {
-  const secret = process.env.STRIPE_WEBHOOK_SECRET;
+  const secret = stripeWebhookSecret();
   if (!secret) return { status: 500, body: { error: "STRIPE_WEBHOOK_SECRET is not configured" } };
   if (!signature) return { status: 400, body: { error: "Missing Stripe-Signature header" } };
 

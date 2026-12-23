@@ -162,6 +162,13 @@ Pulse also ingests real Stripe events. It only accepts **test mode** and refuses
 
 Test-mode events land in the same database as the seed. `npm run db:seed -- --reset` takes the database back to the seed only.
 
+## Deploy on Vercel
+
+1. Import the repo in Vercel and add a Neon database from the project's Storage tab. The integration sets `DATABASE_URL` and `DATABASE_URL_UNPOOLED`; nothing else is required.
+2. Deploy. Vercel runs `npm run vercel-build`, which applies migrations, creates the agent's read-only role, loads the demo data if the database is empty (a few minutes, first deploy only), then runs `next build`.
+
+The read-only role's password and the webhook signing secret are derived from the database password with HMAC-SHA256 (`src/lib/secrets.ts`), so there is nothing to invent or paste. Set `READONLY_DATABASE_URL` or `STRIPE_WEBHOOK_SECRET` to override them; for a real Stripe endpoint, use the signing secret Stripe gives you. Add `ANTHROPIC_API_KEY` to switch the Ask page from offline mode to Claude.
+
 ## Stack
 
 Next.js 16 (App Router, partial prerendering) · React 19 · TypeScript · Tailwind CSS 4 · PostgreSQL · Prisma 7 with the `pg` driver adapter · Stripe SDK (webhook verification) · Anthropic TypeScript SDK (tool use) · zod. The charts are hand-written SVG with no chart library.
