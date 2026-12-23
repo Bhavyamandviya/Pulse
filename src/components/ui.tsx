@@ -44,7 +44,6 @@ export function NavBar({ active, right }: { active: (typeof NAV)[number]["key"];
         </nav>
         <div className="ml-auto flex items-center gap-3">
           {right}
-          <Pill color="var(--color-warn)">Fictional data</Pill>
         </div>
       </div>
     </header>

@@ -178,9 +178,9 @@ export function AskView() {
                 disabled={k === "claude" && !info?.claudeAvailable}
                 onClick={() => setEngine(k)}
                 className={cx("rounded-md px-2.5 py-0.5 transition-colors disabled:cursor-not-allowed disabled:opacity-40", engine === k ? "bg-white/[0.08] text-ink" : "text-muted hover:text-ink")}
-                title={k === "claude" && !info?.claudeAvailable ? "Set ANTHROPIC_API_KEY to enable" : undefined}
+                title={k === "claude" && !info?.claudeAvailable ? "Not enabled on this deployment" : undefined}
               >
-                {k === "offline" ? "Offline (vetted SQL)" : `Claude${info?.model ? ` · ${info.model}` : ""}`}
+                {k === "offline" ? "Vetted SQL" : `Claude${info?.model ? ` · ${info.model}` : ""}`}
               </button>
             ))}
           </div>
@@ -203,7 +203,7 @@ function RunView({ run }: { run: Run }) {
       <header className="flex flex-wrap items-center gap-3 border-b border-line px-5 py-3.5">
         <h2 className="text-[15px] font-medium text-ink">{run.question}</h2>
         <div className="ml-auto flex items-center gap-2">
-          {run.engine && <Pill color={run.engine === "claude" ? "var(--color-violet)" : undefined}>{run.engine === "claude" ? run.model : "offline"}</Pill>}
+          {run.engine && <Pill color={run.engine === "claude" ? "var(--color-violet)" : undefined}>{run.engine === "claude" ? run.model : "vetted SQL"}</Pill>}
           {run.status === "running" && <Pill color="var(--color-accent)">running</Pill>}
         </div>
       </header>

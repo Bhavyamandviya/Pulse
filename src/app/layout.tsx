@@ -17,7 +17,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       <body className="flex min-h-full flex-col">
         {children}
         <footer className="mt-auto border-t border-line py-4 text-center text-xs text-faint">
-          Quillstack is a fictional company. Every customer, event and number in Pulse is synthetic demo data.
+          Quillstack is an illustrative company; its customers and billing history are generated.
         </footer>
       </body>
     </html>
