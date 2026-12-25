@@ -102,6 +102,8 @@ Requires Node 20 or later and PostgreSQL 15 or later (developed on Node 24 and P
 
 `npm run db:seed -- --reset` empties the tables first. `npm run db:seed -- --http http://localhost:3000` sends every event over HTTP to the running app instead of calling the handler in-process.
 
+The seed ends on 2026-12-20. `npm run db:advance` adds a small batch of events (about 25) for every finished day since then, so the dashboard stays current. On Vercel, a daily cron job (`vercel.json`) does the same. Event ids come from the date, so running it twice adds nothing, and existing events are never re-dated. Routine renewals are left out of these batches to keep the database small.
+
 ### Checks
 
 ```bash

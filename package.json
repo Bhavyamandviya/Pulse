@@ -12,6 +12,7 @@
     "postinstall": "prisma generate",
     "db:setup": "tsx scripts/db-setup.ts",
     "db:seed": "tsx scripts/seed.ts",
+    "db:advance": "tsx scripts/advance.ts",
     "verify": "tsx scripts/verify.ts",
     "stripe:setup": "tsx scripts/stripe-setup.ts"
   },

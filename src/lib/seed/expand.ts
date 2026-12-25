@@ -479,10 +479,17 @@ export function generateExpansion(seed = 20260701): Generated {
     }
   });
 
-  // Net-30 payments can land after the data ends; those invoices simply stay open. Filter here rather
-  // than skip in markPaid: every event draws its id from one sequence, so skipping one would change
-  // all later ids and make `db:seed --missing-only` ingest the same history again under new ids.
-  const inWindow = events.filter((e) => e.created < sec(SEED_WINDOW.end));
-  inWindow.sort((a, b) => a.created - b.created || (partitionOf.get(a.id)! < partitionOf.get(b.id)! ? -1 : 1));
-  return { events: inWindow, partitionOf, customers: signups.length };
+  // Net-30 payments can fall after the data ends: move those between their invoice and the end.
+  // Adjusted here rather than in bill() so that ids and every other event stay exactly the same.
+  const end = sec(SEED_WINDOW.end);
+  for (const e of events) {
+    if (e.created < end) continue;
+    const inv = e.data.object;
+    const issued = inv.created as number;
+    e.created = issued + Math.floor((end - issued) * 0.6);
+    (inv.status_transitions as Obj).paid_at = e.created;
+  }
+
+  events.sort((a, b) => a.created - b.created || (partitionOf.get(a.id)! < partitionOf.get(b.id)! ? -1 : 1));
+  return { events, partitionOf, customers: signups.length };
 }
