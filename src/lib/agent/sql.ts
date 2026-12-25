@@ -1,4 +1,4 @@
-import pg from "pg";
+import pg, { type PoolClient } from "pg";
 import { AGENT_LIMITS, readonlyPool } from "../db";
 import type { Column, ColumnType, Cell, QueryResult } from "./types";
 
@@ -45,10 +45,66 @@ export function normalizeSql(sql: string): string {
   return clean;
 }
 
+const BUSY = "The database is busy right now. Please try again in a moment.";
+const TOO_MANY_CONNECTIONS = "53300";
+const MAX_BUSY_RETRIES = 5;
+
+/** The connection itself failed (closed by the server, reset, or silent), not the query. */
+function connectionLost(err: unknown): boolean {
+  const { code = "", message = "" } = (err ?? {}) as { code?: string; message?: string };
+  return (
+    /^(08|57P0)/.test(code) ||
+    ["ECONNRESET", "EPIPE", "ETIMEDOUT"].includes(code) ||
+    /connection terminated|query read timeout|connection error and is not queryable|client was closed/i.test(message)
+  );
+}
+
+/**
+ * Run read-only work on one pooled connection. Waits and retries while the role is at its
+ * connection limit, and retries once on a new connection if the current one turns out to be dead.
+ * Everything here is read-only, so running it twice is safe.
+ */
+async function withReadonly<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
+  let busy = 0;
+  let lost = false;
+  for (;;) {
+    let client: PoolClient | undefined;
+    let dead: Error | undefined;
+    // The pool's own error listener is removed while a client is checked out.
+    const onError = (err: Error) => (dead = err);
+    try {
+      client = await readonlyPool().connect();
+      client.on("error", onError);
+      return await work(client);
+    } catch (err) {
+      if (dead || connectionLost(err)) {
+        dead ??= err as Error;
+        if (lost) throw new SqlError(BUSY);
+        lost = true;
+      } else if (!client && (err as { code?: string }).code === TOO_MANY_CONNECTIONS) {
+        if (++busy > MAX_BUSY_RETRIES) throw new SqlError(BUSY);
+        await new Promise((r) => setTimeout(r, 150 * 2 ** (busy - 1) * (1 + Math.random())));
+      } else if (!client && /timeout exceeded when trying to connect/.test((err as Error).message)) {
+        throw new SqlError(BUSY); // every connection in this instance's pool stayed in use
+      } else throw err;
+    } finally {
+      if (client) {
+        client.release(dead); // an error makes the pool destroy the client instead of reusing it
+        // Keep listening on a destroyed client: it can still emit while it closes.
+        if (!dead) client.removeListener("error", onError);
+      }
+    }
+  }
+}
+
 export async function runSql(sql: string): Promise<QueryResult> {
   const clean = normalizeSql(sql);
-  const client = await readonlyPool().connect();
+  return withReadonly((client) => runOn(client, clean));
+}
+
+async function runOn(client: PoolClient, clean: string): Promise<QueryResult> {
   const t0 = Date.now();
+  let lost = false;
   try {
     await client.query("BEGIN READ ONLY");
     await client.query(`SET LOCAL statement_timeout = ${AGENT_LIMITS.statementTimeoutMs}`);
@@ -61,7 +117,10 @@ export async function runSql(sql: string): Promise<QueryResult> {
     const rows = (res.rows as Cell[][]).slice(0, AGENT_LIMITS.maxRows);
     return { columns, rows, rowCount: rows.length, truncated: res.rows.length > AGENT_LIMITS.maxRows, ms: Date.now() - t0 };
   } catch (err) {
-    if (err instanceof SqlError) throw err;
+    if (connectionLost(err)) {
+      lost = true;
+      throw err; // withReadonly retries it
+    }
     const e = err as { message?: string; code?: string; hint?: string; position?: string };
     let msg = e.message ?? String(err);
     if (e.code === "57014") msg = `Query cancelled after ${AGENT_LIMITS.statementTimeoutMs / 1000}s statement timeout. Aggregate more, or filter to fewer rows.`;
@@ -69,8 +128,7 @@ export async function runSql(sql: string): Promise<QueryResult> {
     if (e.hint) msg += ` Hint: ${e.hint}`;
     throw new SqlError(msg);
   } finally {
-    await client.query("ROLLBACK").catch(() => {});
-    client.release();
+    if (!lost) await client.query("ROLLBACK").catch(() => {});
   }
 }
 
@@ -78,46 +136,52 @@ export type TableInfo = { name: string; kind: "table" | "view"; description: str
 
 /** Tables and views the read-only role can see, with their comments and row counts. */
 export async function listTables(): Promise<TableInfo[]> {
-  const pool = readonlyPool();
-  const { rows } = await pool.query<{ name: string; kind: string; description: string | null }>(`
+  return withReadonly(async (client) => {
+    const { rows } = await client.query<{ name: string; kind: string; description: string | null }>(`
     SELECT c.relname AS name, CASE c.relkind WHEN 'v' THEN 'view' ELSE 'table' END AS kind, obj_description(c.oid, 'pg_class') AS description
     FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE n.nspname = 'public' AND c.relkind IN ('r', 'v') AND has_any_column_privilege(c.oid, 'SELECT')
     ORDER BY c.relkind, c.relname`);
-  return Promise.all(
-    rows.map(async (r) => {
+    const tables: TableInfo[] = [];
+    for (const r of rows) {
       let count: number | null = null;
       if (r.kind === "table") {
-        const res = await pool.query<{ n: string }>(`SELECT count(*) AS n FROM ${pg.escapeIdentifier(r.name)}`).catch(() => null);
+        const res = await client.query<{ n: string }>(`SELECT count(*) AS n FROM ${pg.escapeIdentifier(r.name)}`).catch((err) => {
+          if (connectionLost(err)) throw err;
+          return null;
+        });
         count = res ? Number(res.rows[0].n) : null;
       }
-      return { name: r.name, kind: r.kind as "table" | "view", description: r.description, rows: count };
-    }),
-  );
+      tables.push({ name: r.name, kind: r.kind as "table" | "view", description: r.description, rows: count });
+    }
+    return tables;
+  });
 }
 
 export type ColumnInfo = { name: string; type: string; nullable: boolean; description: string | null };
 
 /** Columns (only those the role may read) with types and comments, plus three sample rows. */
 export async function describeTable(name: string): Promise<{ name: string; description: string | null; columns: ColumnInfo[]; sample: QueryResult }> {
-  const pool = readonlyPool();
-  const meta = await pool.query<{ oid: number; description: string | null }>(
-    `SELECT c.oid, obj_description(c.oid, 'pg_class') AS description
-     FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-     WHERE n.nspname = 'public' AND c.relname = $1 AND c.relkind IN ('r', 'v') AND has_any_column_privilege(c.oid, 'SELECT')`,
-    [name],
-  );
-  if (!meta.rowCount) throw new SqlError(`No table or view named "${name}" that you can read. Call list_tables to see the options.`);
-  const { rows } = await pool.query<{ name: string; type: string; nullable: boolean; description: string | null }>(
-    `SELECT a.attname AS name, format_type(a.atttypid, a.atttypmod) AS type, NOT a.attnotnull AS nullable, col_description(a.attrelid, a.attnum) AS description
-     FROM pg_attribute a
-     WHERE a.attrelid = $1 AND a.attnum > 0 AND NOT a.attisdropped AND has_column_privilege(a.attrelid, a.attnum, 'SELECT')
-     ORDER BY a.attnum`,
-    [meta.rows[0].oid],
-  );
+  const { description, rows } = await withReadonly(async (client) => {
+    const meta = await client.query<{ oid: number; description: string | null }>(
+      `SELECT c.oid, obj_description(c.oid, 'pg_class') AS description
+       FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+       WHERE n.nspname = 'public' AND c.relname = $1 AND c.relkind IN ('r', 'v') AND has_any_column_privilege(c.oid, 'SELECT')`,
+      [name],
+    );
+    if (!meta.rowCount) throw new SqlError(`No table or view named "${name}" that you can read. Call list_tables to see the options.`);
+    const { rows: columns } = await client.query<{ name: string; type: string; nullable: boolean; description: string | null }>(
+      `SELECT a.attname AS name, format_type(a.atttypid, a.atttypmod) AS type, NOT a.attnotnull AS nullable, col_description(a.attrelid, a.attnum) AS description
+       FROM pg_attribute a
+       WHERE a.attrelid = $1 AND a.attnum > 0 AND NOT a.attisdropped AND has_column_privilege(a.attrelid, a.attnum, 'SELECT')
+       ORDER BY a.attnum`,
+      [meta.rows[0].oid],
+    );
+    return { description: meta.rows[0].description, rows: columns };
+  });
   const cols = rows.map((r) => pg.escapeIdentifier(r.name)).join(", ");
   const sample = await runSql(`SELECT ${cols} FROM ${pg.escapeIdentifier(name)} LIMIT 3`);
-  return { name, description: meta.rows[0].description, columns: rows, sample };
+  return { name, description, columns: rows, sample };
 }
 
 /** Compact text rendering of a result for the model: header + up to `max` rows, tab-separated. */

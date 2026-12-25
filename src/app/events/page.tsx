@@ -48,7 +48,7 @@ async function Events() {
 
   return (
     <div className="grid gap-4 xl:grid-cols-[1fr_1.7fr]">
-      <div className="space-y-4">
+      <div className="min-w-0 space-y-4">
         <Card title="Try it" subtitle={`Re-deliver ${sample.id} (${sample.type})`}>
           <div className="px-4 pb-4">
             <ReplayButtons id={sample.id} />
@@ -59,7 +59,7 @@ async function Events() {
             <tbody>
               {byType.map((r) => (
                 <tr key={r.type + r.status} className="border-t border-line">
-                  <td className="px-4 py-1.5 font-mono text-xs text-ink">{r.type}</td>
+                  <td className="px-4 py-1.5 font-mono text-xs wrap-anywhere text-ink">{r.type}</td>
                   <td className="px-2 py-1.5">
                     <Pill color={r.status === "processed" ? "var(--color-ok)" : r.status === "failed" ? "var(--color-bad)" : undefined}>{r.status}</Pill>
                   </td>
@@ -70,7 +70,7 @@ async function Events() {
           </table>
         </Card>
       </div>
-      <Card title="Latest events" subtitle="By Stripe event time">
+      <Card className="min-w-0" title="Latest events" subtitle="By Stripe event time">
         <div className="overflow-x-auto">
           <table className="w-full text-xs">
             <thead className="text-faint">

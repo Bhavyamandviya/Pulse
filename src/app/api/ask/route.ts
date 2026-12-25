@@ -21,7 +21,7 @@ export async function POST(req: Request) {
   if (!parsed.success) return Response.json({ error: "Ask a question of 5 to 500 characters." }, { status: 400 });
   const engine = parsed.data.engine ?? (claudeAvailable() ? "claude" : "offline");
   if (engine === "claude" && !claudeAvailable()) {
-    return Response.json({ error: "The Claude engine needs ANTHROPIC_API_KEY (or ant auth login + PULSE_ENGINE=claude). See .env.example." }, { status: 400 });
+    return Response.json({ error: "The Claude engine is not available on this site. Leave out \"engine\" to use vetted SQL." }, { status: 400 });
   }
   const question = parsed.data.question;
   const encoder = new TextEncoder();

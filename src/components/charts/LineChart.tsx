@@ -76,6 +76,21 @@ export function LineChart({
     .sort((a, b) => a.y - b.y);
   for (let k = 1; k < ends.length; k++) if (ends[k].y - ends[k - 1].y < 13) ends[k].y = ends[k - 1].y + 13;
 
+  // Marker labels: flip to the left of their line near the right edge, and drop to the next row
+  // when they would run into a label already placed. Width is estimated (11px text).
+  const placed: { from: number; to: number; row: number }[] = [];
+  const markerLabels = [...markers]
+    .sort((a, b) => a.index - b.index)
+    .map((mk) => {
+      const w = mk.label.length * 6.2;
+      const flip = sx(mk.index) + 6 + w > W && sx(mk.index) - 6 - w >= 0;
+      const from = flip ? sx(mk.index) - 6 - w : sx(mk.index) + 6;
+      let row = 0;
+      while (placed.some((p) => p.row === row && from < p.to + 6 && from + w > p.from - 6)) row++;
+      placed.push({ from, to: from + w, row });
+      return { ...mk, flip, row };
+    });
+
   return (
     <div className="relative">
       {series.length > 1 && !endLabels && (
@@ -118,10 +133,10 @@ export function LineChart({
                 </text>
               ) : null,
             )}
-            {markers.map((mk) => (
-              <g key={mk.label}>
+            {markerLabels.map((mk) => (
+              <g key={mk.index}>
                 <line x1={sx(mk.index)} x2={sx(mk.index)} y1={m.top} y2={height - m.bottom} stroke="var(--color-muted)" strokeWidth={1.5} strokeDasharray="6 4" />
-                <text x={sx(mk.index) + 6} y={m.top + 9} fontSize={11} fill="var(--color-muted)">
+                <text x={sx(mk.index) + (mk.flip ? -6 : 6)} y={m.top + 9 + mk.row * 14} textAnchor={mk.flip ? "end" : "start"} fontSize={11} fill="var(--color-muted)">
                   {mk.label}
                 </text>
               </g>

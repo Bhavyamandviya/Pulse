@@ -28,6 +28,7 @@ const rowsOf = (r: QueryResult | undefined) =>
 const num = (v: Cell | undefined) => (typeof v === "number" ? v : v == null ? 0 : Number(v) || 0);
 const usd = (n: number) => `${n < 0 ? "−" : ""}$${Math.abs(Math.round(n)).toLocaleString("en-US")}`;
 const pct = (n: number, d = 1) => `${n.toFixed(d)}%`;
+const customers = (n: number) => `${n.toLocaleString("en-US")} customer${n === 1 ? "" : "s"}`;
 const LABEL: Record<string, string> = {
   starter: "Starter",
   growth: "Growth",
@@ -128,7 +129,7 @@ ORDER BY customers DESC`,
         const m = num(gy?.churned_mar_2026);
         const b = num(gy?.avg_per_month_before);
         if (m === 0 && b === 0) return "Growth annual, whose price did not change, lost no customers in March or in the six months before.";
-        return `Growth annual, whose price did not change, lost ${m} customers in March against about ${b} a month before.`;
+        return `Growth annual, whose price did not change, lost ${customers(m)} in March against ${b ? `about ${b} a month before` : "none in the six months before"}.`;
       };
       const months = rowsOf(r[0]);
       const mar = months.find((x) => x.month === "2026-03");
@@ -159,7 +160,7 @@ ORDER BY customers DESC`,
         v1 && v2
           ? `- **The trigger was a list-price increase.** Growth monthly went from $${num(v1.price_usd)} to $${num(v2.price_usd)} (price version 2, created ${String(v2.created)}), and existing subscribers moved to it at their March renewal. ${annualLine(gy)}`
           : `- **The price history shows a Growth monthly increase just before the spike.**`,
-        `- **Net effect on that base in March:** ${sum(exp, "customers")} customers accepted the new price (${usd(sum(exp, "mrr_change"))} expansion MRR), ${sum(down, "customers")} downgraded (${usd(sum(down, "mrr_change"))}) and ${sum(lost, "customers")} left (${usd(sum(lost, "mrr_change"))}). In March alone the increase ${sum(exp, "mrr_change") + sum(down, "mrr_change") + sum(lost, "mrr_change") >= 0 ? "added more MRR than it cost, but lost customers" : "cost more MRR than it added"}; it pays back only if the customers who stayed keep paying the higher price.`,
+        `- **Net effect on that base in March:** ${customers(sum(exp, "customers"))} accepted the new price (${usd(sum(exp, "mrr_change"))} expansion MRR), ${sum(down, "customers")} downgraded (${usd(sum(down, "mrr_change"))}) and ${sum(lost, "customers")} left (${usd(sum(lost, "mrr_change"))}). In March alone the increase ${sum(exp, "mrr_change") + sum(down, "mrr_change") + sum(lost, "mrr_change") >= 0 ? "added more MRR than it cost, but lost customers" : "cost more MRR than it added"}; it pays back only if the customers who stayed keep paying the higher price.`,
       ].join("\n");
     },
   },
@@ -300,7 +301,7 @@ ORDER BY mrr DESC`,
       return [
         `**${String(top[0]?.company ?? "–")} expanded the most in ${c.lastFull.slice(0, 4)}** (+${usd(num(top[0]?.expansion_mrr))} MRR); the top ten together added ${usd(topSum)}, ${total ? Math.round((topSum / total) * 100) : 0}% of all expansion this year.`,
         ``,
-        ...top.slice(0, 5).map((x, i) => `${i + 1}. **${String(x.company)}**: +${usd(num(x.expansion_mrr))} over ${num(x.expansions)} change${num(x.expansions) === 1 ? "" : "s"}, now ${usd(num(x.mrr_now))}/mo`),
+        ...top.map((x, i) => `${i + 1}. **${String(x.company)}**: +${usd(num(x.expansion_mrr))} over ${num(x.expansions)} change${num(x.expansions) === 1 ? "" : "s"}, now ${usd(num(x.mrr_now))}/mo`),
         ``,
         lead ? `- The biggest source of expansion overall: **${String(lead.expansion_type)}** (${usd(num(lead.mrr))} across ${num(lead.events)} events).` : "",
       ]
@@ -602,7 +603,7 @@ ORDER BY mrr_per_customer DESC`,
       return [
         `**Enterprise reached ${usd(num(ent?.mrr ?? last?.enterprise_mrr))} of MRR from ${num(ent?.customers ?? last?.customers)} customers**, ${totalMrr ? pct((100 * num(ent?.mrr)) / totalMrr) : "–"} of all MRR, ${months.length} months after its first customer.`,
         ``,
-        ...src.map((x) => `- **${String(x.source)}:** ${num(x.customers)} customers, ${usd(num(x.mrr_added))} of MRR when they joined.`),
+        ...src.map((x) => `- **${String(x.source)}:** ${customers(num(x.customers))}, ${usd(num(x.mrr_added))} of MRR when they joined.`),
         ent ? `- An Enterprise account pays ${usd(num(ent.mrr_per_customer))} a month on average, against ${usd(ssArpa)} across the self-serve plans.` : null,
       ]
         .filter((l) => l !== null)
@@ -631,7 +632,7 @@ export async function runOffline(question: string, emit: Emit, ctx: Ctx): Promis
   if (!plan) {
     emit({
       type: "answer",
-      text: `Offline mode answers a fixed set of questions with vetted SQL, and this one isn't among them. Try one of these, or add an Anthropic API key to ask anything:\n\n${SUGGESTED.map((s) => `- ${s}`).join("\n")}`,
+      text: `I don't have a vetted query for that question. Here is what I can answer, each with live SQL you can inspect:\n\n${SUGGESTED.map((s) => `- ${s}`).join("\n")}`,
     });
     return { steps: 0, matched: null };
   }
