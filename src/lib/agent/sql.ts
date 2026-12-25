@@ -48,6 +48,7 @@ export function normalizeSql(sql: string): string {
 const BUSY = "The database is busy right now. Please try again in a moment.";
 const TOO_MANY_CONNECTIONS = "53300";
 const MAX_BUSY_RETRIES = 5;
+const MAX_LOST_RETRIES = 2; // both pooled connections can be dead after a freeze
 
 /** The connection itself failed (closed by the server, reset, or silent), not the query. */
 function connectionLost(err: unknown): boolean {
@@ -61,12 +62,12 @@ function connectionLost(err: unknown): boolean {
 
 /**
  * Run read-only work on one pooled connection. Waits and retries while the role is at its
- * connection limit, and retries once on a new connection if the current one turns out to be dead.
+ * connection limit, and tries again on another connection if the current one turns out to be dead.
  * Everything here is read-only, so running it twice is safe.
  */
 async function withReadonly<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
   let busy = 0;
-  let lost = false;
+  let lost = 0;
   for (;;) {
     let client: PoolClient | undefined;
     let dead: Error | undefined;
@@ -79,8 +80,7 @@ async function withReadonly<T>(work: (client: PoolClient) => Promise<T>): Promis
     } catch (err) {
       if (dead || connectionLost(err)) {
         dead ??= err as Error;
-        if (lost) throw new SqlError(BUSY);
-        lost = true;
+        if (++lost > MAX_LOST_RETRIES) throw new SqlError(BUSY);
       } else if (!client && (err as { code?: string }).code === TOO_MANY_CONNECTIONS) {
         if (++busy > MAX_BUSY_RETRIES) throw new SqlError(BUSY);
         await new Promise((r) => setTimeout(r, 150 * 2 ** (busy - 1) * (1 + Math.random())));

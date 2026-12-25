@@ -54,7 +54,9 @@ export function readonlyPool(): Pool {
     application_name: "pulse-agent",
     // Belt and braces: the role itself is read-only with a timeout (see scripts/db-setup.ts);
     // the session settings below apply the same limits even if the role were misconfigured.
-    options: `${UTC} -c default_transaction_read_only=on -c statement_timeout=${AGENT_LIMITS.statementTimeoutMs}`,
+    // idle_session_timeout: a frozen serverless instance can't run the pool's own idle timer, so it
+    // would keep its connections and use up the role's limit. Postgres closes them instead.
+    options: `${UTC} -c idle_session_timeout=5000 -c default_transaction_read_only=on -c statement_timeout=${AGENT_LIMITS.statementTimeoutMs}`,
   });
   // Without a listener, a dropped idle connection is an uncaught exception that ends the process.
   // The pool has already discarded the client; the next query opens a new one.
